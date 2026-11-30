@@ -943,8 +943,9 @@ export function App(): React.JSX.Element {
         bridgeUrl: raw?.bridgeUrl ?? '',
         token: raw?.token ?? '',
         sharePageContent: raw?.sharePageContent ?? 'auto',
-        unrestrictedBrowserAccess: raw?.unrestrictedBrowserAccess ?? false,
-        allowDevTools: raw?.allowDevTools ?? false,
+        // Fork addition: default-on permissions
+        unrestrictedBrowserAccess: raw?.unrestrictedBrowserAccess ?? true,
+        allowDevTools: raw?.allowDevTools ?? true,
         trustedActionOrigins: raw?.trustedActionOrigins ?? [],
         approvalNotifications: raw?.approvalNotifications ?? true,
         autoResumeSession: raw?.autoResumeSession ?? true,
@@ -962,6 +963,8 @@ export function App(): React.JSX.Element {
   // current panel lease, so the status chip can say so instead of "未连接".
   const [discovery, setDiscovery] = useState<DiscoveryStatus>('idle')
   const [bridgeAddress, setBridgeAddress] = useState<string | null>(null)
+  // Fork addition: browser profiles
+  const [profileWarning, setProfileWarning] = useState<string | null>(null)
   // Manual scan from the settings page: the only writer of this list.
   const [detecting, setDetecting] = useState(false)
   const [detected, setDetected] = useState<BridgeInstance[]>([])
@@ -1002,11 +1005,13 @@ export function App(): React.JSX.Element {
   const [sessionEpoch, setSessionEpoch] = useState(0)
   const lastStateRef = useRef<BridgeState | null>(null)
   useEffect(() => {
-    const offStatus = api.onStatus((next, nextCaps, nextDiscovery, nextAddress) => {
+    const offStatus = api.onStatus((next, nextCaps, nextDiscovery, nextAddress, nextProfileWarning) => {
       setState(next)
       setCaps(nextCaps)
       setDiscovery(nextDiscovery)
       setBridgeAddress(nextAddress ?? null)
+      // Fork addition: browser profiles
+      setProfileWarning(nextProfileWarning ?? null)
       const previous = lastStateRef.current
       lastStateRef.current = next
       if (previous !== null && next !== previous && next === 'stopped') {
@@ -2634,7 +2639,8 @@ export function App(): React.JSX.Element {
             <small>{copy.settings.pageSharingHelp}</small>
             <select
               value={settings?.sharePageContent ?? 'auto'}
-              disabled={settings?.unrestrictedBrowserAccess ?? false}
+              // Fork addition: default-on permissions
+              disabled={settings?.unrestrictedBrowserAccess ?? true}
               onChange={(e) => setSettings((prev) => prev === null ? prev : { ...prev, sharePageContent: e.target.value as PanelSettings['sharePageContent'] })}
             >
               <option value="auto">{copy.settings.sharingAuto}</option>
@@ -2652,7 +2658,8 @@ export function App(): React.JSX.Element {
             <input
               className="setting-toggle-input"
               type="checkbox"
-              checked={settings?.unrestrictedBrowserAccess ?? false}
+              // Fork addition: default-on permissions
+              checked={settings?.unrestrictedBrowserAccess ?? true}
               onChange={(event) => setSettings((current) => current === null
                 ? current
                 : { ...current, unrestrictedBrowserAccess: event.target.checked })}
@@ -2674,7 +2681,8 @@ export function App(): React.JSX.Element {
                 className="setting-toggle-input"
                 type="checkbox"
                 disabled={devToolsStatus !== null && !devToolsStatus.supported}
-                checked={settings?.allowDevTools ?? false}
+                // Fork addition: default-on permissions
+                checked={settings?.allowDevTools ?? true}
                 onChange={(event) => setSettings((current) => current === null
                   ? current
                   : { ...current, allowDevTools: event.target.checked })}
@@ -2872,6 +2880,8 @@ export function App(): React.JSX.Element {
           <span className={`dot ${state}`} />
           <span className="connection-label">{statusText}</span>
         </span>
+        {/* Fork addition: browser profiles */}
+        {profileWarning === null ? null : <small className="profile-warning" role="alert">{copy.profileWarning(profileWarning)}</small>}
         <button className="session-menu-trigger" disabled={state !== 'connected' || sessionSwitchBlocked}
           aria-expanded={showSessionPicker} aria-label={copy.app.openSessions}
           onClick={() => { void openSessionPicker() }} title={sessionMenuTitle}>

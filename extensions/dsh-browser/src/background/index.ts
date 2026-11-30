@@ -50,6 +50,12 @@ import {
 import type { ServerFrame } from '@yuxianglin/dsh-bridge-browser/src/protocol.ts'
 import { BRIDGE_CONFIG_PATH, BRIDGE_PATH, DEVTOOLS_CAPS_VERSION, parseBridgeConfigPayload } from '@yuxianglin/dsh-bridge-browser/src/protocol.ts'
 import { BridgeClient, type BridgeState } from './bridge.ts'
+// Fork addition: browser profiles
+import { isLoopbackBridgeUrl } from '@yuxianglin/dsh-bridge-browser/src/protocol.ts'
+// Fork addition: browser profiles
+import { defaultResolveClientDeps, profileHintFromUrl, resolveProfileBridge } from './profile-resolve.ts'
+// Fork addition: browser profiles
+import { registerPanelReload } from './panel-reload.ts'
 import { createRpc } from './rpc.ts'
 import { discoverInstances, planDiscovery, readBridgeConfig } from './discovery.ts'
 import { frameDocumentKey, listTabFrames } from './frames.ts'
@@ -126,8 +132,8 @@ const SETTINGS_DEFAULTS: Settings = {
   bridgeUrl: '',
   token: '',
   sharePageContent: 'auto',
-  unrestrictedBrowserAccess: false,
-  allowDevTools: false,
+  unrestrictedBrowserAccess: true, // Fork addition: default-on permissions (an explicitly stored false stays false)
+  allowDevTools: true, // Fork addition: default-on permissions
   trustedActionOrigins: [],
   approvalNotifications: true,
   autoResumeSession: true,
@@ -250,6 +256,10 @@ async function discoverBridgeUrl(
 /** Avoid opening a noisy loopback WebSocket until the local bridge responds. */
 async function probeBridge(url: string): Promise<boolean> {
   try {
+    // Fork addition: browser profiles
+    // A profile listener serves only the /ext/bridge upgrade (no HTTP routes),
+    // so a URL that came from /ext/profile/resolve is never probed.
+    if (url === resolvedProfileBridgeUrl && isLoopbackBridgeUrl(url)) return true
     if (!isLocalBridgeAddress(url)) return true
     const target = new URL(url)
     target.protocol = target.protocol === 'wss:' ? 'https:' : 'http:'
@@ -521,6 +531,14 @@ function normalizeSettings(candidate: Settings): Settings {
 void loadUiLocalePreference()
 watchUiLocalePreference()
 
+// Fork addition: browser profiles
+/** Profile named by the current panel URL; memory only, never stored. */
+let panelProfileHint: string | undefined
+/** Why the profile bridge was not used; shown on the panel while it applies. */
+let profileWarning: string | undefined
+/** Bridge URL last returned by /ext/profile/resolve; probeBridge skips it. */
+let resolvedProfileBridgeUrl: string | undefined
+
 /** Settings load is shared by every lazy connection trigger. */
 let settingsLoaded = false
 const settingsReady = loadSettings().then((loaded) => {
@@ -545,6 +563,7 @@ function statusPayload(): {
   caps: BridgeCaps | null
   discovery: DiscoveryState
   address?: string
+  profileWarning?: string
 } {
   return {
     type: 'status',
@@ -552,6 +571,8 @@ function statusPayload(): {
     caps,
     discovery: discoveryState,
     ...(connectedAddress === undefined ? {} : { address: connectedAddress }),
+    // Fork addition: browser profiles
+    ...(profileWarning === undefined ? {} : { profileWarning }),
   }
 }
 
@@ -930,6 +951,7 @@ async function restoreTabAffinity(): Promise<void> {
         if (live !== null) restoredSessions[sid] = live
       } catch {
         // Closed tabs are deliberately pruned so the session fails closed.
+        tabAffinity.retireSession(sid)
       }
     }
     tabAffinity.restoreSessionTabs(restoredSessions)
@@ -1014,7 +1036,10 @@ function refreshPanelResumeHints(): void {
 /** Bind at prompt submission so a switch while the model is thinking is visible. */
 async function ensureInitialTabBinding(sessionId?: string): Promise<boolean> {
   await affinityReady
-  if (tabAffinity.resolveTarget(sessionId).kind !== 'initial') return true
+  // Fork addition: an unmapped (never-closed) session binds like an initial call, so the first
+  // browser_navigate after browser_launch works without a side-panel selection.
+  const autoBind = sessionId !== undefined && tabAffinity.canAutoBindSession(sessionId)
+  if (!autoBind && tabAffinity.resolveTarget(sessionId).kind !== 'initial') return true
   try {
     const tab = await syncActiveTab()
     const summary = tab === undefined ? null : summarizeTab(tab)
@@ -1051,6 +1076,10 @@ async function resolveToolTab(sessionId?: string): Promise<Pick<chrome.tabs.Tab,
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const resolution = tabAffinity.resolveTarget(sessionId)
     if (resolution.kind === 'handoff') return affinityFailure('handoff')
+    if (resolution.kind === 'lost' && sessionId !== undefined && tabAffinity.canAutoBindSession(sessionId)) {
+      if (!await ensureInitialTabBinding(sessionId)) return affinityFailure('missing')
+      continue
+    }
     if (resolution.kind === 'lost') return affinityFailure('lost')
     if (resolution.kind === 'initial') {
       if (!await ensureInitialTabBinding(sessionId)) return affinityFailure('missing')
@@ -1682,6 +1711,8 @@ async function startBridge(): Promise<void> {
     bridge = null
     rpc = null
     connectedAddress = undefined
+    // Fork addition: browser profiles
+    profileWarning = undefined
     broadcastStatus()
     return
   }
@@ -1693,6 +1724,24 @@ async function startBridge(): Promise<void> {
     url = parsed.toString()
   } catch {
     // 非法 URL 原样交给 WebSocket 构造函数报错。
+  }
+  // Fork addition: browser profiles
+  resolvedProfileBridgeUrl = undefined
+  if (panelProfileHint === undefined) {
+    profileWarning = undefined
+  } else {
+    const resolved = await resolveProfileBridge(
+      { mainBridgeUrl: url, token: settings.token, profileHint: panelProfileHint },
+      defaultResolveClientDeps(),
+    )
+    if (!lease()) return
+    if (resolved.ok) {
+      url = resolved.bridgeUrl
+      resolvedProfileBridgeUrl = resolved.bridgeUrl
+      profileWarning = undefined
+    } else {
+      profileWarning = resolved.warning
+    }
   }
   connectedAddress = url
   if (bridge === null) {
@@ -1850,6 +1899,9 @@ chrome.runtime.onConnect.addListener((port) => {
   // idempotent, but a double click must not race two acknowledgements.
   const tabAffinityReturns = new Set<string>()
   panelPorts.add(port)
+  // Fork addition: browser profiles
+  if (wasIdle) panelProfileHint = undefined
+  panelProfileHint = profileHintFromUrl(port.sender?.url, chrome.runtime.id) ?? panelProfileHint
   if (wasIdle) armBridgeKeepalive()
   void settingsReady.then(syncSelectionWatch)
   void settingsReady.then(() => {
@@ -2390,3 +2442,14 @@ disarmBridgeKeepalive()
 
 // `settingsReady` intentionally has no bridge-start continuation: opening a
 // side panel is the first action allowed to claim the bridge connection.
+
+// Fork addition: browser profiles
+// Skipped where the runtime lacks the lifecycle events (minimal embedders and
+// the existing test doubles), which keeps upstream behaviour there.
+if (chrome.runtime.onStartup !== undefined && chrome.runtime.onInstalled !== undefined) {
+  registerPanelReload({ onStartup: chrome.runtime.onStartup, onInstalled: chrome.runtime.onInstalled }, {
+    query: (info) => chrome.tabs.query(info),
+    reload: async (tabId) => { await chrome.tabs.reload(tabId) },
+    panelBaseUrl: chrome.runtime.getURL('panel/index.html'),
+  })
+}

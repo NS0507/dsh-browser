@@ -344,4 +344,16 @@ describe('TabAffinityController', () => {
     expect(restoredAffinity.resolveTarget('session-missing')).toEqual({ kind: 'lost' })
     expect(restoredAffinity.allowsTarget(2, 'session-missing')).toBe(false)
   })
+
+  // Fork addition: auto-bind eligibility for the first call after browser_launch.
+  it('allows auto-binding only for sessions that never had, or lost, a tab', () => {
+    const affinity = new TabAffinityController()
+    expect(affinity.canAutoBindSession('fresh')).toBe(true)
+    affinity.bindSession('bound', tab(1))
+    expect(affinity.canAutoBindSession('bound')).toBe(false)
+    affinity.removeTab(1)
+    expect(affinity.canAutoBindSession('bound')).toBe(false)
+    affinity.retireSession('pruned')
+    expect(affinity.canAutoBindSession('pruned')).toBe(false)
+  })
 })

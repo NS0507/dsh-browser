@@ -6,6 +6,9 @@ export interface PanelCopy {
   status: Record<BridgeState, string>
   /** Status shown when the startup pass found no local dsh at all. */
   statusNotFound: string
+  // Fork addition: browser profiles
+  /** Shown when the profile bridge could not be resolved and the main bridge is used. */
+  profileWarning: (detail: string) => string
   approval: {
     eyebrow: string
     readTitle: string
@@ -288,6 +291,7 @@ const EN: PanelCopy = {
     stopped: 'Disconnected',
   },
   statusNotFound: 'No service found',
+  profileWarning: (detail) => `Profile bridge unavailable, using main bridge: ${detail}`,
   approval: {
     eyebrow: 'Security check',
     readTitle: 'Allow page access?',
@@ -596,6 +600,7 @@ const ZH: PanelCopy = {
     stopped: '未连接',
   },
   statusNotFound: '未找到服务',
+  profileWarning: (detail) => `配置档案桥不可用，已改用主桥：${detail}`,
   approval: {
     eyebrow: '安全检查',
     readTitle: '允许读取页面？',

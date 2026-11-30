@@ -66,6 +66,8 @@ export class TabAffinityController {
   private lost = false
   private revision = 0
   private sessionTabs = new Map<string, AffinityTab>()
+  // Fork addition: sessions whose tab was closed; they must stay fail-closed instead of auto-binding.
+  private retiredSessions = new Set<string>()
   private focusedSessionId: string | null = null
 
   snapshot(): TabAffinityState {
@@ -95,6 +97,16 @@ export class TabAffinityController {
     for (const [sid, tab] of Object.entries(sessions)) {
       this.sessionTabs.set(sid, { ...tab })
     }
+  }
+
+  // Fork addition: a session with no tab that never lost one may bind to the current tab (first call after launch).
+  canAutoBindSession(sessionId: string): boolean {
+    return !this.sessionTabs.has(sessionId) && !this.retiredSessions.has(sessionId)
+  }
+
+  // Fork addition: mark a session whose tab is gone so it is not auto-bound again.
+  retireSession(sessionId: string): void {
+    this.retiredSessions.add(sessionId)
   }
 
   restoreFocusedSession(sessionId: string | null): void {
@@ -310,6 +322,7 @@ export class TabAffinityController {
     for (const [sid, sTab] of this.sessionTabs.entries()) {
       if (sTab.tabId === tabId) {
         this.sessionTabs.delete(sid)
+        this.retiredSessions.add(sid)
         if (this.focusedSessionId === sid) this.focusedSessionId = null
         sessionRemoved = true
       }

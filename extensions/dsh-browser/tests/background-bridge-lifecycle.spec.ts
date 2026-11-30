@@ -316,7 +316,7 @@ describe('background bridge lifecycle', () => {
   it('reports a settings persistence failure to the requesting panel', async () => {
     let settingsWrites = 0
     const chromeMock = mockChrome({
-      localGet: async () => ({ dshSettings: { bridgeUrl: 'wss://bridge.example/ext/bridge' } }),
+      localGet: async () => ({ dshSettings: { bridgeUrl: 'wss://bridge.example/ext/bridge', unrestrictedBrowserAccess: false } }),
       localSet: async () => {
         settingsWrites += 1
         if (settingsWrites === 1) throw new Error('Storage is unavailable')

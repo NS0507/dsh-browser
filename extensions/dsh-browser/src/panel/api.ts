@@ -74,6 +74,7 @@ interface StatusMessage {
   caps: BridgeCaps | null
   discovery?: DiscoveryStatus
   address?: string
+  profileWarning?: string
 }
 
 interface DiscoveryProgressMessage {
@@ -182,7 +183,8 @@ function panelRpcError(failure: RpcFailurePayload | undefined, fallbackMessage: 
 export interface PanelApi {
   rpc<T = unknown>(method: string, payload?: unknown): Promise<T>
   respond(rpcId: string, result: RespondResult): Promise<unknown>
-  onStatus(callback: (state: BridgeState, caps: BridgeCaps | null, discovery: DiscoveryStatus, address?: string) => void): () => void
+  // Fork addition: browser profiles
+  onStatus(callback: (state: BridgeState, caps: BridgeCaps | null, discovery: DiscoveryStatus, address?: string, profileWarning?: string) => void): () => void
   onEvent(callback: (frame: ServerFrame) => void): () => void
   onApprovalRequest(callback: (request: ApprovalRequest) => void): () => void
   onApprovalResolved(callback: (id: string) => void): () => void
@@ -237,7 +239,7 @@ export function connectPanel(): PanelApi {
     resolve: () => void
     reject: (error: Error) => void
   }>()
-  const statusListeners = new Set<(state: BridgeState, caps: BridgeCaps | null, discovery: DiscoveryStatus, address?: string) => void>()
+  const statusListeners = new Set<(state: BridgeState, caps: BridgeCaps | null, discovery: DiscoveryStatus, address?: string, profileWarning?: string) => void>()
   const discoveryProgressListeners = new Set<(progress: DiscoveryProgress) => void>()
   const pendingScans = new Map<string, { resolve: (instances: BridgeInstance[]) => void; reject: (error: Error) => void }>()
   const eventListeners = new Set<(frame: ServerFrame) => void>()
@@ -299,6 +301,7 @@ export function connectPanel(): PanelApi {
             msg.caps,
             msg.discovery ?? 'idle',
             typeof msg.address === 'string' ? msg.address : undefined,
+            typeof msg.profileWarning === 'string' ? msg.profileWarning : undefined,
           )
         }
         break
