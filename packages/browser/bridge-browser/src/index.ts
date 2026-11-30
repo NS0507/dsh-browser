@@ -28,7 +28,8 @@ import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-experimental-worktree'
 import type { WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
-import { BridgeServer } from './server.ts'
+// Fork addition: browser profiles
+import { BridgeServer, type BridgeServerDeps } from './server.ts'
 import { BrowserContextInjector } from './browser-context.ts'
 import { createBrowserToolCall, registerBrowserTools } from './tools.ts'
 import { registerScreenshotTool } from './screenshot-tools.ts'
@@ -54,6 +55,9 @@ import {
   type TypertGatewayLike,
 } from './remote-host-api.ts'
 import { isRecord, type BrowserHostApi } from './host-api.ts'
+// Fork addition: browser profiles
+import { mountProfiles } from './profile-wiring.ts'
+import type { ExtAuthRule } from './ext-cors.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'bridge-browser'
@@ -246,7 +250,8 @@ function mountBridge(
     await purgeSessionFiles(deps, sessionId)
   }
 
-  const server = new BridgeServer({
+  // Fork addition: browser profiles
+  const bridgeDeps: BridgeServerDeps = {
     token: tokenRes.token,
     api,
     toolTimeoutMs: resolved.toolTimeoutMs,
@@ -259,15 +264,32 @@ function mountBridge(
     injectBrowserSnapshot: (sessionId, snapshot) => { browserContext.inject(sessionId, snapshot) },
     purgeSession,
     onCapsChange: () => { syncDevToolsTools() },
-  })
+  }
+  const server = new BridgeServer(bridgeDeps)
+  // Fork addition: browser profiles
+  const profiles = mountProfiles(
+    server,
+    () => new BridgeServer({ ...bridgeDeps, onCapsChange: () => { syncDevToolsTools() } }),
+    () => { syncDevToolsTools() },
+    ctx.webServer.host,
+  )
+  // Fork addition: browser profiles
+  const bridgeView = profiles?.view ?? server
 
-  const route: WebUpgradeRoute = {
+  const route: WebUpgradeRoute & { auth?: ExtAuthRule } = {
     path: BRIDGE_PATH,
     handler: (req, socket, head) => { server.handleUpgrade(req, socket, head) },
+    // Fork addition: browser profiles
+    ...(profiles === undefined ? {} : { auth: profiles.extAuthRule }),
   }
   ctx.effect(() => ctx.webServer.registerUpgrade(route), 'bridge-browser: /ext/bridge upgrade route')
   // 异步 disposer：HMR/卸载时先等桥完全关闭（socket/泵/acceptor 静默）再继续。
   ctx.effect(() => () => server.close(), 'bridge-browser: bridge server')
+  // Fork addition: browser profiles
+  if (profiles !== undefined) {
+    ctx.effect(() => profiles.mountRoutes(ctx, tokenRes.token), 'bridge-browser: profile routes')
+    ctx.effect(() => () => profiles.dispose(), 'bridge-browser: profiles')
+  }
 
   // Zero-config discovery endpoint: the extension fetches this to learn the
   // bridge WebSocket URL without any manual configuration. The URL carries no
@@ -303,15 +325,16 @@ function mountBridge(
   mountDiscoveryBeacon(ctx, resolved, hostPort)
 
   ctx.effect(() => {
-    const disposers = registerBrowserTools(ctx, server, {
+    const disposers = registerBrowserTools(ctx, bridgeView, {
       toolTimeoutMs: resolved.toolTimeoutMs,
       snapshotMaxChars: resolved.snapshotMaxChars,
       maxInteractiveItems: resolved.maxInteractiveItems,
     })
-    const disposeScreenshot = registerScreenshotTool(ctx, server, {
+    const disposeScreenshot = registerScreenshotTool(ctx, bridgeView, {
       toolTimeoutMs: resolved.toolTimeoutMs,
     })
-    const disposeLaunch = registerBrowserLaunchTool(ctx, server)
+    // Fork addition: browser profiles
+    const disposeLaunch = profiles === undefined ? registerBrowserLaunchTool(ctx, server) : profiles.registerTools(ctx)
     return () => {
       disposeLaunch()
       disposeScreenshot()
@@ -323,10 +346,10 @@ function mountBridge(
   // extension advertises the capability (Chrome builds), so a Firefox or older
   // extension never offers tools it cannot serve. The extension keeps its own
   // approval policy in front of every call.
-  const devToolsCall = createBrowserToolCall(server, resolved.toolTimeoutMs)
+  const devToolsCall = createBrowserToolCall(bridgeView, resolved.toolTimeoutMs)
   let devToolsDisposers: Map<string, () => void> | undefined
   const syncDevToolsTools = (): void => {
-    const supported = server.devToolsSupported()
+    const supported = bridgeView.devToolsSupported()
     if (supported === (devToolsDisposers !== undefined)) return
     if (!supported) {
       for (const dispose of devToolsDisposers?.values() ?? []) dispose()

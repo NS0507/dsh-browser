@@ -49,6 +49,7 @@
     "lib/types/**/*.d.ts",
     "cordis.patch.yml",
     "src",
+    "profile-template",
     "locale/*.json",
     "icon.svg"
   ],

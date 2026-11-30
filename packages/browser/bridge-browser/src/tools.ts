@@ -41,7 +41,7 @@ interface TextResult {
  * @returns a dispatcher returning the canonical `{ text }` result.
  */
 export function createBrowserToolCall(
-  bridge: BridgeServer,
+  bridge: Pick<BridgeServer, 'requestTool'>, // Fork addition: browser profiles
   toolTimeoutMs: number,
 ): (exec: Pick<ToolRunContext, 'agent' | 'signal'>, name: string, args: Record<string, unknown>) => Promise<TextResult> {
   return async (exec, name, args) => {
@@ -115,7 +115,7 @@ export const BROWSER_TOOL_NAMES = [
  */
 export function registerBrowserTools(
   ctx: Context,
-  bridge: BridgeServer,
+  bridge: Pick<BridgeServer, 'requestTool'>, // Fork addition: browser profiles
   options: BrowserToolsOptions,
 ): Map<string, () => void> {
   const disposers = new Map<string, () => void>()

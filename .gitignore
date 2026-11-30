@@ -6,3 +6,14 @@ node_modules/
 **/dist-firefox/
 coverage/
 .artifacts/
+
+# Fork addition: local/temp files
+.artifacts-*/
+*.tsbuildinfo
+*.log
+.env
+.env.*
+.claude/settings.local.json
+.vscode/
+.idea/
+.DS_Store

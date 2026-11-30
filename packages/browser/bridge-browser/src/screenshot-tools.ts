@@ -47,7 +47,7 @@ const SUPPORTED_MEDIA_TYPES = new Set(['image/png', 'image/jpeg'])
  */
 export function registerScreenshotTool(
   ctx: Context,
-  bridge: BridgeServer,
+  bridge: Pick<BridgeServer, 'requestTool'>, // Fork addition: browser profiles
   options: ScreenshotToolOptions,
 ): () => void {
   // exec → projected content for this execution, mirroring the MCP adapter's
